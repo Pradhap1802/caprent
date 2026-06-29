@@ -1,0 +1,198 @@
+{
+  "industry": "Electronics",
+  "label": "Electronics",
+  "emoji": "💻",
+  "tagline": "Laptops, cameras, audio, networking & more",
+  "categories": [
+    "Computing",
+    "Displays",
+    "Cameras & Optics",
+    "Audio",
+    "Networking",
+    "Printing",
+    "Mobile Devices",
+    "Accessories"
+  ],
+  "assets": [
+    {
+      "name": "Notebook Laptop",
+      "category": "Computing",
+      "subCategory": "Laptops",
+      "brand": "Generic/Apple/Dell/Lenovo",
+      "material": "Aluminium",
+      "color": "Silver",
+      "skuPrefix": "ELC-LAP",
+      "synonyms": ["laptop", "notebook", "macbook", "thinkpad", "dell laptop", "computer", "pc laptop"]
+    },
+    {
+      "name": "Mechanical Keyboard",
+      "category": "Computing",
+      "subCategory": "Peripherals",
+      "brand": "Logitech/Keychron/Razer",
+      "material": "Aluminium",
+      "color": "Grey",
+      "skuPrefix": "ELC-KYB",
+      "synonyms": ["keyboard", "mechanical keyboard", "gaming keyboard", "wireless keyboard", "usb keyboard"]
+    },
+    {
+      "name": "Computer Mouse",
+      "category": "Computing",
+      "subCategory": "Peripherals",
+      "brand": "Logitech/Dell/HP",
+      "material": "Plastic",
+      "color": "Black",
+      "skuPrefix": "ELC-MSE",
+      "synonyms": ["mouse", "computer mouse", "wireless mouse", "logitech mouse", "mx master", "optical mouse"]
+    },
+    {
+      "name": "LCD Monitor",
+      "category": "Displays",
+      "subCategory": "Monitors",
+      "brand": "Dell/LG/Samsung/Asus",
+      "material": "Plastic",
+      "color": "Black",
+      "skuPrefix": "ELC-MON",
+      "synonyms": ["monitor", "screen", "display", "lcd", "led monitor", "desktop screen"]
+    },
+    {
+      "name": "Digital Camera",
+      "category": "Cameras & Optics",
+      "subCategory": "Cameras",
+      "brand": "Canon/Nikon/Sony",
+      "material": "Aluminium",
+      "color": "Black",
+      "skuPrefix": "ELC-CAM",
+      "synonyms": ["camera", "dslr", "digital camera", "mirrorless", "canon", "nikon", "sony camera"]
+    },
+    {
+      "name": "Camera Tripod",
+      "category": "Cameras & Optics",
+      "subCategory": "Camera Supports",
+      "brand": "Manfrotto/Benro",
+      "material": "Aluminium",
+      "color": "Black",
+      "skuPrefix": "ELC-TRP",
+      "synonyms": ["tripod", "camera tripod", "camera stand", "monopod"]
+    },
+    {
+      "name": "Photography Drone",
+      "category": "Cameras & Optics",
+      "subCategory": "Drones",
+      "brand": "DJI",
+      "material": "Plastic",
+      "color": "White",
+      "skuPrefix": "ELC-DRN",
+      "synonyms": ["drone", "dji", "photography drone", "quadcopter", "mavic"]
+    },
+    {
+      "name": "Bluetooth Speaker",
+      "category": "Audio",
+      "subCategory": "Speakers",
+      "brand": "JBL/Bose/Sony",
+      "material": "Plastic",
+      "color": "Black",
+      "skuPrefix": "ELC-SPK",
+      "synonyms": ["speaker", "bluetooth speaker", "portable speaker", "jbl", "soundbar"]
+    },
+    {
+      "name": "Over-Ear Headphones",
+      "category": "Audio",
+      "subCategory": "Headphones",
+      "brand": "Sony/Sennheiser/Bose",
+      "material": "Plastic",
+      "color": "Black",
+      "skuPrefix": "ELC-HPH",
+      "synonyms": ["headphone", "headphones", "headset", "earphones", "sony headphones", "noise cancelling headphones"]
+    },
+    {
+      "name": "Condenser Microphone",
+      "category": "Audio",
+      "subCategory": "Microphones",
+      "brand": "Shure/Rode/Blue",
+      "material": "Metal",
+      "color": "Silver",
+      "skuPrefix": "ELC-MIC",
+      "synonyms": ["microphone", "mic", "condenser", "studio mic", "usb mic", "shure mic"]
+    },
+    {
+      "name": "Network Router",
+      "category": "Networking",
+      "subCategory": "Routers",
+      "brand": "TP-Link/Cisco/Netgear",
+      "material": "Plastic",
+      "color": "Black",
+      "skuPrefix": "ELC-RTR",
+      "synonyms": ["router", "wifi router", "network router", "tp-link", "cisco", "wireless router"]
+    },
+    {
+      "name": "Network Switch",
+      "category": "Networking",
+      "subCategory": "Switches",
+      "brand": "Cisco/TP-Link",
+      "material": "Metal",
+      "color": "Silver",
+      "skuPrefix": "ELC-SWT",
+      "synonyms": ["switch", "network switch", "ethernet switch", "poe switch"]
+    },
+    {
+      "name": "Office Printer",
+      "category": "Printing",
+      "subCategory": "Printers",
+      "brand": "HP/Canon/Epson",
+      "material": "Plastic",
+      "color": "White",
+      "skuPrefix": "ELC-PRT",
+      "synonyms": ["printer", "office printer", "inkjet", "laser printer", "scanner printer"]
+    },
+    {
+      "name": "HD Projector",
+      "category": "Displays",
+      "subCategory": "Projectors",
+      "brand": "Epson/BenQ/Sony",
+      "material": "Plastic",
+      "color": "White",
+      "skuPrefix": "ELC-PRJ",
+      "synonyms": ["projector", "hd projector", "projector screen", "video projector"]
+    },
+    {
+      "name": "Digital Tablet",
+      "category": "Mobile Devices",
+      "subCategory": "Tablets",
+      "brand": "Apple/Samsung/Wacom",
+      "material": "Aluminium",
+      "color": "Silver",
+      "skuPrefix": "ELC-TAB",
+      "synonyms": ["tablet", "ipad", "samsung tab", "drawing tablet", "graphics tablet"]
+    },
+    {
+      "name": "Mobile Phone",
+      "category": "Mobile Devices",
+      "subCategory": "Smartphones",
+      "brand": "Apple/Samsung/Google",
+      "material": "Aluminium",
+      "color": "Black",
+      "skuPrefix": "ELC-PHN",
+      "synonyms": ["phone", "mobile", "smartphone", "iphone", "android phone", "cell phone"]
+    },
+    {
+      "name": "Power Bank",
+      "category": "Accessories",
+      "subCategory": "Power Supplies",
+      "brand": "Anker/Mi",
+      "material": "Aluminium",
+      "color": "Black",
+      "skuPrefix": "ELC-PWR",
+      "synonyms": ["power bank", "portable charger", "battery pack", "external battery"]
+    },
+    {
+      "name": "Extension Board",
+      "category": "Accessories",
+      "subCategory": "Power Supplies",
+      "brand": "Anchor/GM",
+      "material": "Plastic",
+      "color": "White",
+      "skuPrefix": "ELC-EXT",
+      "synonyms": ["extension", "extension board", "power strip", "surge protector", "multi plug"]
+    }
+  ]
+}

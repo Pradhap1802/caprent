@@ -1,0 +1,207 @@
+{
+  "industry": "Jewellery",
+  "label": "Jewellery",
+  "emoji": "💎",
+  "tagline": "Bridal, traditional & fine jewellery sets",
+  "categories": [
+    "Neck Jewellery",
+    "Hand Jewellery",
+    "Ear Jewellery",
+    "Head & Hair Jewellery",
+    "Waist & Body Jewellery",
+    "Foot Jewellery",
+    "Sets"
+  ],
+  "assets": [
+    {
+      "name": "Gold Haram (Long Necklace)",
+      "category": "Neck Jewellery",
+      "subCategory": "Long Necklaces",
+      "brand": "Traditional",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-HRM",
+      "synonyms": ["haram", "gold haram", "long necklace", "haar", "manga haram"]
+    },
+    {
+      "name": "Antique Choker",
+      "category": "Neck Jewellery",
+      "subCategory": "Chokers",
+      "brand": "Heritage",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-CHK",
+      "synonyms": ["choker", "gold choker", "antique choker", "necklace choker"]
+    },
+    {
+      "name": "Gold Bridal Necklace",
+      "category": "Neck Jewellery",
+      "subCategory": "Necklaces",
+      "brand": "Traditional",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-NCL",
+      "synonyms": ["necklace", "gold necklace", "bridal necklace", "short necklace"]
+    },
+    {
+      "name": "Gold Chain",
+      "category": "Neck Jewellery",
+      "subCategory": "Chains",
+      "brand": "Traditional",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-CHN",
+      "synonyms": ["chain", "gold chain", "silver chain", "neck chain"]
+    },
+    {
+      "name": "Gold Pendant",
+      "category": "Neck Jewellery",
+      "subCategory": "Pendants",
+      "brand": "Traditional",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-PND",
+      "synonyms": ["pendant", "gold pendant", "locket"]
+    },
+    {
+      "name": "Gold Bracelet",
+      "category": "Hand Jewellery",
+      "subCategory": "Bracelets",
+      "brand": "Traditional",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-BRC",
+      "synonyms": ["bracelet", "gold bracelet", "silver bracelet", "kada"]
+    },
+    {
+      "name": "Silver Bangles Set",
+      "category": "Hand Jewellery",
+      "subCategory": "Bangles",
+      "brand": "Traditional",
+      "material": "Silver",
+      "color": "Silver",
+      "skuPrefix": "JWL-BGL",
+      "synonyms": ["bangle", "bangles", "silver bangles", "gold bangles", "chooda", "kangan"]
+    },
+    {
+      "name": "Vangi (Armlet / Bajuband)",
+      "category": "Hand Jewellery",
+      "subCategory": "Armlets",
+      "brand": "Heritage",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-VNG",
+      "synonyms": ["vangi", "armlet", "bajuband", "arm band"]
+    },
+    {
+      "name": "Engagement Ring",
+      "category": "Hand Jewellery",
+      "subCategory": "Rings",
+      "brand": "Solitaire",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-RNG",
+      "synonyms": ["ring", "finger ring", "engagement ring", "gold ring", "diamond ring", "solitaire"]
+    },
+    {
+      "name": "Diamond Stud Earrings",
+      "category": "Ear Jewellery",
+      "subCategory": "Earrings",
+      "brand": "Fine Jewels",
+      "material": "Diamond",
+      "color": "White Gold",
+      "skuPrefix": "JWL-EAR",
+      "synonyms": ["earring", "earrings", "studs", "jhumka", "jhumki", "diamond earrings"]
+    },
+    {
+      "name": "Mattal (Ear Chain)",
+      "category": "Ear Jewellery",
+      "subCategory": "Ear Accessories",
+      "brand": "Traditional",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-MTL",
+      "synonyms": ["mattal", "ear chain", "kaaan chain", "ear extension"]
+    },
+    {
+      "name": "Chutti / Maang Tikka",
+      "category": "Head & Hair Jewellery",
+      "subCategory": "Headpieces",
+      "brand": "Bridal Special",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-MTK",
+      "synonyms": ["chutti", "maang tikka", "tikka", "matha patti", "maang", "head jewellery"]
+    },
+    {
+      "name": "Kunjam & Hair Accessories",
+      "category": "Head & Hair Jewellery",
+      "subCategory": "Hair Ornaments",
+      "brand": "Bridal Special",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-KNJ",
+      "synonyms": ["kunjam", "hair accessories", "jada billalu", "choti", "hair pin"]
+    },
+    {
+      "name": "Nath (Nose Pin / Ring)",
+      "category": "Head & Hair Jewellery",
+      "subCategory": "Nose Pins",
+      "brand": "Bridal Special",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-NTH",
+      "synonyms": ["nath", "nose ring", "nose pin", "nathni", "mukkutthi"]
+    },
+    {
+      "name": "Gold Hipbelt (Ottiyanam / Kamarbandh)",
+      "category": "Waist & Body Jewellery",
+      "subCategory": "Waist Belts",
+      "brand": "Royal Heritage",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-HPB",
+      "synonyms": ["hipbelt", "hip belt", "ottiyanam", "kamarbandh", "waist belt"]
+    },
+    {
+      "name": "Silver Anklet (Payal)",
+      "category": "Foot Jewellery",
+      "subCategory": "Anklets",
+      "brand": "Traditional",
+      "material": "Silver",
+      "color": "Silver",
+      "skuPrefix": "JWL-ANK",
+      "synonyms": ["anklet", "payal", "kolusu", "ankle bracelet", "silver anklet"]
+    },
+    {
+      "name": "Bridal Jewellery Set",
+      "category": "Sets",
+      "subCategory": "Full Sets",
+      "brand": "Royal Heritage",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-SET",
+      "synonyms": ["jewellery set", "jewelry set", "bridal set", "complete set", "bridal jewellery"]
+    },
+    {
+      "name": "Temple Jewellery Set",
+      "category": "Sets",
+      "subCategory": "Heritage Sets",
+      "brand": "South Heritage",
+      "material": "Gold",
+      "color": "Gold",
+      "skuPrefix": "JWL-TMP",
+      "synonyms": ["temple jewellery", "south indian jewellery", "traditional set", "nakshi jewellery"]
+    },
+    {
+      "name": "Diamond Jewellery Set",
+      "category": "Sets",
+      "subCategory": "Diamond Sets",
+      "brand": "Fine Jewels",
+      "material": "Diamond",
+      "color": "White Gold",
+      "skuPrefix": "JWL-DMD",
+      "synonyms": ["diamond jewellery", "diamond set", "solitaire set"]
+    }
+  ]
+}

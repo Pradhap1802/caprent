@@ -1,0 +1,1338 @@
+import os
+import cv2
+import uuid
+import shutil
+import sqlite3
+import json
+import subprocess
+import re
+from typing import List, Optional, Tuple
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Body
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+
+# ── Directory Setup ──────────────────────────────────────────────────────────
+BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+FRAMES_DIR = os.path.join(STATIC_DIR, "frames")
+CROPS_DIR  = os.path.join(STATIC_DIR, "crops")
+DB_PATH    = os.path.join(BASE_DIR, "rentasst.db")
+
+for d in [UPLOAD_DIR, STATIC_DIR, FRAMES_DIR, CROPS_DIR]:
+    os.makedirs(d, exist_ok=True)
+
+# ── SQLite Helpers ───────────────────────────────────────────────────────────
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_db():
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # Sessions Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        video_source TEXT NOT NULL,
+        status TEXT NOT NULL,
+        total_assets INTEGER DEFAULT 0,
+        completed_assets INTEGER DEFAULT 0,
+        processing_time_sec INTEGER DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
+
+    # Assets Table — includes crop/bbox/speech_timestamp columns
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS assets (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        category TEXT,
+        quantity INTEGER DEFAULT 1,
+        rental_price REAL DEFAULT 0.0,
+        purity TEXT,
+        weight TEXT,
+        condition TEXT,
+        description TEXT,
+        color TEXT,
+        material TEXT,
+        sku TEXT,
+        best_frame TEXT,
+        crop_frame TEXT,
+        bounding_box TEXT,
+        speech_timestamp REAL DEFAULT 0.0,
+        transcript_context TEXT,
+        confidence REAL DEFAULT 0.0,
+        status TEXT NOT NULL,
+        missing_fields TEXT,
+        custom_fields TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+    )""")
+
+    # Audit Logs
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS audit_logs (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        details TEXT,
+        timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
+
+    # Safe migrations — add new columns if they don't exist yet
+    _safe_add_column(cursor, "assets", "crop_frame", "TEXT")
+    _safe_add_column(cursor, "assets", "bounding_box", "TEXT")
+    _safe_add_column(cursor, "assets", "speech_timestamp", "REAL DEFAULT 0.0")
+
+    # Seed mock data only once
+    cursor.execute("SELECT COUNT(*) FROM sessions")
+    if cursor.fetchone()[0] == 0:
+        _seed_mock_data(cursor)
+
+    conn.commit()
+    conn.close()
+
+def _safe_add_column(cursor, table: str, col: str, col_type: str):
+    """Add column only if it doesn't already exist."""
+    cursor.execute(f"PRAGMA table_info({table})")
+    existing = [row[1] for row in cursor.fetchall()]
+    if col not in existing:
+        cursor.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
+
+def _seed_mock_data(cursor):
+    cursor.execute("""
+    INSERT INTO sessions (id, name, video_source, status, total_assets, completed_assets, processing_time_sec)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, ("ses-demo1", "Bridal Jewelry Audit Batch", "upload", "Completed", 3, 2, 45))
+
+    mock_assets = [
+        ("ast-001", "ses-demo1", "Gold Bridal Necklace", "Jewelry", 25, 1000.0, "22 Karat", "48 grams",
+         "Good", "Traditional bridal layout with heavy carving.", "Gold", "Gold", "GLD-NCL-091",
+         "frame_demo_1.jpg", None, None, 0.0,
+         "This is a gold bridal necklace. Quantity twenty five. Rental price one thousand rupees per day.",
+         95.0, "Approved", "", '[{"key": "Stone Type", "value": "None"}, {"key": "Occasion", "value": "Wedding"}]'),
+
+        ("ast-002", "ses-demo1", "Diamond Stud Earrings", "Jewelry", 2, 5000.0, "18 Karat", "5 grams",
+         "New", "Pair of high brilliance round-cut diamond studs.", "White Gold", "Diamond", "DMD-EAR-202",
+         "frame_demo_2.jpg", None, None, 0.0,
+         "Here are diamond stud earrings, two items, rental price five thousand rupees, new condition.",
+         98.0, "Approved", "", '[{"key": "Clarity", "value": "VS1"}, {"key": "Warranty", "value": "Lifetime"}]'),
+
+        ("ast-003", "ses-demo1", "Silver Bangles Box", "Jewelry", 100, 150.0, "92.5%", "2.4 kg",
+         "Fair", "Oxidized silver work. Some scuffs.", "Silver", "Silver", "SLV-BGL-55",
+         "frame_demo_3.jpg", None, None, 0.0,
+         "This silver bangles box contains 100 items, rental price is a hundred and fifty rupees.",
+         74.0, "Missing Fields", "Condition", '[]'),
+    ]
+
+    for row in mock_assets:
+        cursor.execute("""
+        INSERT INTO assets (id, session_id, name, category, quantity, rental_price, purity, weight,
+            condition, description, color, material, sku, best_frame, crop_frame, bounding_box,
+            speech_timestamp, transcript_context, confidence, status, missing_fields, custom_fields)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, row)
+
+    # Create placeholder dummy frames for mock data
+    import numpy as np
+    colors = [(80, 60, 160), (160, 40, 100), (40, 120, 200), (160, 100, 40), (60, 160, 80)]
+    for i, fname in enumerate(["frame_demo_1.jpg", "frame_demo_2.jpg", "frame_demo_3.jpg",
+                               "frame_demo_4.jpg", "frame_demo_5.jpg"]):
+        fpath = os.path.join(FRAMES_DIR, fname)
+        if not os.path.exists(fpath):
+            # Create a simple 160x90 colored placeholder image
+            color = colors[i % len(colors)]
+            placeholder = np.full((90, 160, 3), color, dtype=np.uint8)
+            cv2.imwrite(fpath, placeholder)
+
+init_db()
+
+# ── Load .env ────────────────────────────────────────────────────────────────
+env_path = os.path.join(BASE_DIR, ".env")
+if os.path.exists(env_path):
+    with open(env_path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ[k.strip()] = v.strip()
+
+# ── FastAPI App ──────────────────────────────────────────────────────────────
+app = FastAPI(title="RentAsst AI Smart Asset Capture Backend")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+# ── Pydantic Models ──────────────────────────────────────────────────────────
+class CustomField(BaseModel):
+    key: str
+    value: str
+
+class Asset(BaseModel):
+    id: Optional[str] = None
+    name: str = Field(..., description="Name of the asset")
+    category: Optional[str] = Field(None)
+    quantity: int = Field(1)
+    rental_price: float = Field(0.0)
+    purity: Optional[str] = Field(None)
+    weight: Optional[str] = Field(None)
+    condition: str = Field("Good")
+    description: Optional[str] = Field(None)
+    color: Optional[str] = Field(None)
+    material: Optional[str] = Field(None)
+    sku: Optional[str] = Field(None)
+    best_frame: str = Field(..., description="Full-frame image filename")
+    crop_frame: Optional[str] = Field(None, description="Cropped asset image filename")
+    bounding_box: Optional[str] = Field(None, description="JSON [x,y,w,h] as % of frame")
+    speech_timestamp: Optional[float] = Field(0.0, description="Seconds into video when asset was mentioned")
+    transcript_context: Optional[str] = Field(None)
+    confidence: float = Field(100.0)
+    status: str = Field("Pending")
+    missing_fields: List[str] = Field(default_factory=list)
+    custom_fields: List[CustomField] = Field(default_factory=list)
+
+class AssetList(BaseModel):
+    assets: List[Asset]
+
+class ExportRequest(BaseModel):
+    assets: List[Asset]
+
+class BulkActionRequest(BaseModel):
+    ids: List[str]
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+# ── Utility Helpers ──────────────────────────────────────────────────────────
+def log_audit(action: str, details: str):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO audit_logs (id, action, details) VALUES (?, ?, ?)",
+        (f"aud-{uuid.uuid4().hex[:6]}", action, details)
+    )
+    conn.commit()
+    conn.close()
+
+
+def crop_image_bbox(frame_path: str, bbox: list, output_path: str, padding_pct: float = 0.05) -> bool:
+    """
+    Crop a region from frame_path using bbox=[x, y, w, h] as percentages (0.0–1.0).
+    Adds padding_pct margin around the bbox. Saves to output_path.
+    Returns True on success.
+    """
+    try:
+        img = cv2.imread(frame_path)
+        if img is None:
+            return False
+        h, w = img.shape[:2]
+        x_pct, y_pct, bw_pct, bh_pct = bbox
+
+        # Convert percentages to pixels
+        x1 = int((x_pct - padding_pct) * w)
+        y1 = int((y_pct - padding_pct) * h)
+        x2 = int((x_pct + bw_pct + padding_pct) * w)
+        y2 = int((y_pct + bh_pct + padding_pct) * h)
+
+        # Clamp to image bounds
+        x1 = max(0, x1)
+        y1 = max(0, y1)
+        x2 = min(w, x2)
+        y2 = min(h, y2)
+
+        if x2 <= x1 or y2 <= y1:
+            return False
+
+        crop = img[y1:y2, x1:x2]
+        # Resize crop to standard thumbnail size (max 480px wide)
+        ch, cw = crop.shape[:2]
+        if cw > 480:
+            ratio = 480 / cw
+            crop = cv2.resize(crop, (480, int(ch * ratio)))
+
+        cv2.imwrite(output_path, crop)
+        return True
+    except Exception as e:
+        print(f"[crop_image_bbox] Error: {e}")
+        return False
+
+
+def center_crop_frame(frame_path: str, output_path: str, crop_ratio: float = 0.60) -> bool:
+    """
+    Fallback: crops the center crop_ratio of the frame.
+    """
+    try:
+        img = cv2.imread(frame_path)
+        if img is None:
+            return False
+        h, w = img.shape[:2]
+        margin_x = int(w * (1 - crop_ratio) / 2)
+        margin_y = int(h * (1 - crop_ratio) / 2)
+        crop = img[margin_y:h - margin_y, margin_x:w - margin_x]
+        cv2.imwrite(output_path, crop)
+        return True
+    except Exception as e:
+        print(f"[center_crop_frame] Error: {e}")
+        return False
+
+
+def match_frame_by_timestamp(extracted_frames: list, target_ts: float) -> dict:
+    """
+    Given a list of frame dicts with 'timestamp' key and a target timestamp (seconds),
+    returns the frame dict closest to that timestamp.
+    """
+    if not extracted_frames:
+        return {}
+    best = min(extracted_frames, key=lambda f: abs(f.get("timestamp", 0) - target_ts))
+    return best
+
+
+def estimate_speech_timestamps(transcript: str, total_duration: float) -> List[Tuple[str, float]]:
+    """
+    Splits transcript into sentences and estimates each sentence's approximate
+    start timestamp based on word count proportion.
+    Returns list of (sentence, estimated_start_seconds).
+    """
+    sentences = re.split(r'(?<=[.!?])\s+|(?:,\s*(?:and|then|next|also)\s+)', transcript.lower())
+    sentences = [s.strip() for s in sentences if s.strip()]
+
+    if not sentences:
+        return []
+
+    total_words = sum(len(s.split()) for s in sentences)
+    if total_words == 0:
+        return [(s, 0.0) for s in sentences]
+
+    result = []
+    cumulative_words = 0
+    for sentence in sentences:
+        ts = (cumulative_words / total_words) * total_duration
+        result.append((sentence, ts))
+        cumulative_words += len(sentence.split())
+
+    return result
+
+
+# ── Improved NLP Asset Parser (No-API Fallback) ──────────────────────────────
+PRODUCT_CATALOG = {
+    # Electronics
+    "mouse":       {"name": "Computer Mouse",           "category": "Electronics",  "material": "Plastic",    "color": "Black",       "sku_prefix": "ELC-MSE"},
+    "keyboard":    {"name": "Mechanical Keyboard",       "category": "Electronics",  "material": "Aluminium",  "color": "Grey",        "sku_prefix": "ELC-KYB"},
+    "laptop":      {"name": "Notebook Laptop",           "category": "Electronics",  "material": "Aluminium",  "color": "Silver",      "sku_prefix": "ELC-LAP"},
+    "monitor":     {"name": "LCD Monitor",               "category": "Electronics",  "material": "Plastic",    "color": "Black",       "sku_prefix": "ELC-MON"},
+    "printer":     {"name": "Office Printer",            "category": "Electronics",  "material": "Plastic",    "color": "White",       "sku_prefix": "ELC-PRT"},
+    "projector":   {"name": "HD Projector",              "category": "Electronics",  "material": "Plastic",    "color": "White",       "sku_prefix": "ELC-PRJ"},
+    "camera":      {"name": "Digital Camera",            "category": "Electronics",  "material": "Aluminium",  "color": "Black",       "sku_prefix": "ELC-CAM"},
+    "tablet":      {"name": "Digital Tablet",            "category": "Electronics",  "material": "Aluminium",  "color": "Silver",      "sku_prefix": "ELC-TAB"},
+    "speaker":     {"name": "Bluetooth Speaker",         "category": "Electronics",  "material": "Plastic",    "color": "Black",       "sku_prefix": "ELC-SPK"},
+    "headphone":   {"name": "Over-Ear Headphones",       "category": "Electronics",  "material": "Plastic",    "color": "Black",       "sku_prefix": "ELC-HPH"},
+    "microphone":  {"name": "Condenser Microphone",      "category": "Electronics",  "material": "Metal",      "color": "Silver",      "sku_prefix": "ELC-MIC"},
+    "tripod":      {"name": "Camera Tripod",             "category": "Electronics",  "material": "Aluminium",  "color": "Black",       "sku_prefix": "ELC-TRP"},
+    "drone":       {"name": "Photography Drone",         "category": "Electronics",  "material": "Plastic",    "color": "White",       "sku_prefix": "ELC-DRN"},
+    # Furniture
+    "chair":       {"name": "Ergonomic Task Chair",      "category": "Furniture",    "material": "Mesh/Steel", "color": "Black",       "sku_prefix": "FUR-CHR"},
+    "table":       {"name": "Executive Table",           "category": "Furniture",    "material": "Wood",       "color": "Mahogany",    "sku_prefix": "FUR-TBL"},
+    "desk":        {"name": "Office Desk",               "category": "Furniture",    "material": "Wood",       "color": "Oak",         "sku_prefix": "FUR-DSK"},
+    "sofa":        {"name": "Three Seater Sofa",         "category": "Furniture",    "material": "Fabric",     "color": "Grey",        "sku_prefix": "FUR-SFA"},
+    "cabinet":     {"name": "Filing Cabinet",            "category": "Furniture",    "material": "Steel",      "color": "Grey",        "sku_prefix": "FUR-CAB"},
+    "shelf":       {"name": "Bookshelf Unit",            "category": "Furniture",    "material": "Wood",       "color": "Oak",         "sku_prefix": "FUR-SHF"},
+    "bed":         {"name": "Double Bed Frame",          "category": "Furniture",    "material": "Wood",       "color": "Walnut",      "sku_prefix": "FUR-BED"},
+    "wardrobe":    {"name": "Sliding Wardrobe",          "category": "Furniture",    "material": "Wood",       "color": "White",       "sku_prefix": "FUR-WRD"},
+    # Jewelry
+    "necklace":    {"name": "Gold Bridal Necklace",      "category": "Jewelry",      "material": "Gold",       "color": "Gold",        "sku_prefix": "JWL-NCL"},
+    "bangle":      {"name": "Silver Bangles Set",        "category": "Jewelry",      "material": "Silver",     "color": "Silver",      "sku_prefix": "JWL-BGL"},
+    "earring":     {"name": "Diamond Stud Earrings",     "category": "Jewelry",      "material": "Diamond",    "color": "White Gold",  "sku_prefix": "JWL-EAR"},
+    "ring":        {"name": "Engagement Ring",           "category": "Jewelry",      "material": "Gold",       "color": "Gold",        "sku_prefix": "JWL-RNG"},
+    "bracelet":    {"name": "Gold Bracelet",             "category": "Jewelry",      "material": "Gold",       "color": "Gold",        "sku_prefix": "JWL-BRC"},
+    "anklet":      {"name": "Silver Anklet",             "category": "Jewelry",      "material": "Silver",     "color": "Silver",      "sku_prefix": "JWL-ANK"},
+    "pendant":     {"name": "Gold Pendant",              "category": "Jewelry",      "material": "Gold",       "color": "Gold",        "sku_prefix": "JWL-PND"},
+    "chain":       {"name": "Gold Chain",                "category": "Jewelry",      "material": "Gold",       "color": "Gold",        "sku_prefix": "JWL-CHN"},
+    "maang":       {"name": "Maang Tikka",               "category": "Jewelry",      "material": "Gold",       "color": "Gold",        "sku_prefix": "JWL-MTK"},
+    "tikka":       {"name": "Maang Tikka",               "category": "Jewelry",      "material": "Gold",       "color": "Gold",        "sku_prefix": "JWL-MTK"},
+    # Medical
+    "wheelchair":  {"name": "Manual Wheelchair",         "category": "Medical",      "material": "Steel",      "color": "Silver",      "sku_prefix": "MED-WCH"},
+    "walker":      {"name": "Medical Walker",            "category": "Medical",      "material": "Aluminium",  "color": "Silver",      "sku_prefix": "MED-WLK"},
+    "crutch":      {"name": "Forearm Crutch",            "category": "Medical",      "material": "Aluminium",  "color": "Grey",        "sku_prefix": "MED-CRT"},
+    "oximeter":    {"name": "Pulse Oximeter",            "category": "Medical",      "material": "Plastic",    "color": "White",       "sku_prefix": "MED-OXI"},
+    "stethoscope": {"name": "Stethoscope",               "category": "Medical",      "material": "Steel",      "color": "Silver",      "sku_prefix": "MED-STH"},
+    # Costumes / Props
+    "costume":     {"name": "Costume Set",               "category": "Costume",      "material": "Fabric",     "color": "Mixed",       "sku_prefix": "CST-SET"},
+    "saree":       {"name": "Bridal Saree",              "category": "Costume",      "material": "Silk",       "color": "Red",         "sku_prefix": "CST-SAR"},
+    "lehenga":     {"name": "Bridal Lehenga",            "category": "Costume",      "material": "Silk",       "color": "Red",         "sku_prefix": "CST-LHG"},
+    "sherwani":    {"name": "Groom Sherwani",            "category": "Costume",      "material": "Silk",       "color": "Ivory",       "sku_prefix": "CST-SHW"},
+    "crown":       {"name": "Decorative Crown",          "category": "Costume",      "material": "Metal",      "color": "Gold",        "sku_prefix": "CST-CRN"},
+    # Appliances
+    "refrigerator":{"name": "Double Door Refrigerator",  "category": "Appliances",   "material": "Steel",      "color": "Silver",      "sku_prefix": "APP-REF"},
+    "microwave":   {"name": "Microwave Oven",            "category": "Appliances",   "material": "Steel",      "color": "Silver",      "sku_prefix": "APP-MWV"},
+    "oven":        {"name": "Convection Oven",           "category": "Appliances",   "material": "Steel",      "color": "Black",       "sku_prefix": "APP-OVN"},
+    "washing":     {"name": "Washing Machine",           "category": "Appliances",   "material": "Steel",      "color": "White",       "sku_prefix": "APP-WSH"},
+    "ac":          {"name": "Split Air Conditioner",     "category": "Appliances",   "material": "Steel",      "color": "White",       "sku_prefix": "APP-ACS"},
+    "fan":         {"name": "Ceiling Fan",               "category": "Appliances",   "material": "Steel",      "color": "White",       "sku_prefix": "APP-FAN"},
+}
+
+NUMBER_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+    "twenty five": 25, "twenty-five": 25, "thirty": 30, "forty": 40,
+    "forty eight": 48, "forty-eight": 48, "fifty": 50, "sixty": 60,
+    "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100,
+    "one hundred": 100, "two hundred": 200, "five hundred": 500, "thousand": 1000,
+}
+
+def parse_number_from_text(text: str) -> Optional[int]:
+    """Try to parse a number from text including word-form numbers."""
+    text = text.strip().lower()
+    # Direct digit
+    m = re.search(r'\b(\d+)\b', text)
+    if m:
+        return int(m.group(1))
+    # Word form (sorted longest first to match "twenty five" before "five")
+    for phrase, val in sorted(NUMBER_WORDS.items(), key=lambda x: -len(x[0])):
+        if phrase in text:
+            return val
+    return None
+
+
+def parse_transcript_to_assets(
+    transcript: str,
+    extracted_frames: List[dict],
+    total_duration: float = 60.0
+) -> List[dict]:
+    """
+    Improved NLP parser: splits transcript into sentences, estimates speech timestamps,
+    matches each sentence to the nearest video frame, and extracts structured asset data.
+    """
+    sentence_timestamps = estimate_speech_timestamps(transcript, total_duration)
+    parsed_assets = []
+    seen_names: set = set()
+
+    for sentence, speech_ts in sentence_timestamps:
+        if not sentence or len(sentence) < 3:
+            continue
+
+        matched_key = None
+        for kw in PRODUCT_CATALOG:
+            if kw in sentence:
+                matched_key = kw
+                break
+
+        if not matched_key:
+            continue
+
+        info = PRODUCT_CATALOG[matched_key]
+        asset_name = info["name"]
+
+        # Skip duplicate assets in same sentence stream
+        if asset_name in seen_names:
+            continue
+
+        # ── Quantity ────────────────────────────────────────────────────────
+        quantity = 1
+        qty_match = re.search(
+            r'(?:quantity|qty|count|number\s+of|pieces?|units?|items?)\s+(\w[\w\s]*)',
+            sentence
+        )
+        if qty_match:
+            q = parse_number_from_text(qty_match.group(1))
+            if q and q > 0:
+                quantity = q
+        else:
+            # Look for standalone numbers if keyword not present
+            nums = re.findall(r'\b(\d+)\b', sentence)
+            if nums:
+                quantity = int(nums[0])
+
+        # ── Price ────────────────────────────────────────────────────────────
+        price = 0.0
+        price_match = re.search(
+            r'(?:rental\s+price|price|rent|rupees|rs\.?|inr)\s*[:\s]?\s*(\w[\w\s]*)',
+            sentence
+        )
+        if price_match:
+            p = parse_number_from_text(price_match.group(1))
+            if p and p > 0:
+                price = float(p)
+        else:
+            # Fallback: any large number that isn't quantity
+            all_nums = re.findall(r'\b(\d+)\b', sentence)
+            for n in all_nums:
+                val = float(n)
+                if val > 10 and val != float(quantity):
+                    price = val
+                    break
+
+        # ── Condition ────────────────────────────────────────────────────────
+        condition = "Good"
+        if re.search(r'\b(brand\s+new|completely\s+new|new)\b', sentence):
+            condition = "New"
+        elif re.search(r'\b(fair|average|used)\b', sentence):
+            condition = "Fair"
+        elif re.search(r'\b(poor|damaged|broken|torn)\b', sentence):
+            condition = "Poor"
+        elif re.search(r'\b(good|excellent|fine|well)\b', sentence):
+            condition = "Good"
+
+        # ── Purity (Jewelry-specific) ─────────────────────────────────────
+        purity = None
+        if info["category"] == "Jewelry":
+            purity_m = re.search(
+                r'(\d+\.?\d*\s*(?:karat|karats?|carat|carats?|kt|k|percent|%))',
+                sentence
+            )
+            if purity_m:
+                purity = purity_m.group(1).replace("karats", "Karat").replace("karat", "Karat")
+            elif "twenty two karat" in sentence or "22 karat" in sentence:
+                purity = "22 Karat"
+            elif "eighteen karat" in sentence or "18 karat" in sentence:
+                purity = "18 Karat"
+            elif "twenty four karat" in sentence or "24 karat" in sentence:
+                purity = "24 Karat"
+            purity_pct = re.search(r'(\d+\.?\d*\s*percent|\d+\.?\d*%)', sentence)
+            if purity_pct and not purity:
+                purity = purity_pct.group(1)
+
+        # ── Weight ────────────────────────────────────────────────────────────
+        weight = None
+        weight_m = re.search(
+            r'(\d+\.?\d*\s*(?:grams?|g\b|kg|kilograms?|kilos?|milligrams?|mg|pounds?|lbs?|ounces?|oz))',
+            sentence
+        )
+        if weight_m:
+            weight = weight_m.group(1)
+        else:
+            weight_words = re.search(
+                r'((?:forty[\s-]eight|forty|thirty|twenty|ten|five|one|two|three|four)\s+grams?)',
+                sentence
+            )
+            if weight_words:
+                weight = weight_words.group(1)
+
+        # ── Match closest video frame ─────────────────────────────────────
+        best_frame_info = match_frame_by_timestamp(extracted_frames, speech_ts)
+        best_frame = best_frame_info.get("filename", "frame_demo_1.jpg") if best_frame_info else "frame_demo_1.jpg"
+
+        # ── Generate crop image ───────────────────────────────────────────
+        crop_frame = None
+        best_frame_path = os.path.join(FRAMES_DIR, best_frame)
+        crop_name = best_frame.replace(".jpg", f"_{matched_key}_crop.jpg")
+        crop_path = os.path.join(CROPS_DIR, crop_name)
+
+        if os.path.exists(best_frame_path):
+            # Use center crop as fallback (no bbox from local NLP)
+            if center_crop_frame(best_frame_path, crop_path):
+                crop_frame = crop_name
+
+        # ── Missing field tracking ────────────────────────────────────────
+        missing = []
+        if not quantity or quantity <= 0:
+            missing.append("Quantity")
+        if not price or price <= 0:
+            missing.append("Rental Price")
+        if info["category"] == "Jewelry" and not purity:
+            missing.append("Purity")
+        if info["category"] == "Jewelry" and not weight:
+            missing.append("Weight")
+
+        sku_suffix = uuid.uuid4().hex[:4].upper()
+        seen_names.add(asset_name)
+
+        parsed_assets.append({
+            "name": asset_name,
+            "category": info["category"],
+            "quantity": quantity,
+            "rental_price": price,
+            "purity": purity,
+            "weight": weight,
+            "condition": condition,
+            "description": sentence.capitalize(),
+            "color": info["color"],
+            "material": info["material"],
+            "sku": f"{info['sku_prefix']}-{sku_suffix}",
+            "best_frame": best_frame,
+            "crop_frame": crop_frame,
+            "bounding_box": None,
+            "speech_timestamp": round(speech_ts, 2),
+            "transcript_context": sentence,
+            "confidence": 78.0 if missing else 88.0,
+            "status": "Missing Fields" if missing else "Pending",
+            "missing_fields": missing,
+            "custom_fields": []
+        })
+
+    return parsed_assets
+
+
+# ── DB Read Helper ────────────────────────────────────────────────────────────
+def db_get_session_assets(session_id: str) -> list:
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM assets WHERE session_id = ? ORDER BY created_at ASC", (session_id,))
+    rows = cursor.fetchall()
+    conn.close()
+
+    assets_list = []
+    for r in rows:
+        try:
+            cfields = json.loads(r["custom_fields"]) if r["custom_fields"] else []
+        except Exception:
+            cfields = []
+        mfields = [f for f in (r["missing_fields"] or "").split(",") if f]
+
+        assets_list.append({
+            "id": r["id"],
+            "session_id": r["session_id"],
+            "name": r["name"],
+            "category": r["category"],
+            "quantity": r["quantity"],
+            "rental_price": r["rental_price"],
+            "purity": r["purity"],
+            "weight": r["weight"],
+            "condition": r["condition"],
+            "description": r["description"],
+            "color": r["color"],
+            "material": r["material"],
+            "sku": r["sku"],
+            "best_frame": r["best_frame"] or "",
+            "crop_frame": r["crop_frame"],
+            "bounding_box": r["bounding_box"],
+            "speech_timestamp": r["speech_timestamp"] if "speech_timestamp" in r.keys() else 0.0,
+            "transcript_context": r["transcript_context"],
+            "confidence": r["confidence"],
+            "status": r["status"],
+            "missing_fields": mfields,
+            "custom_fields": cfields,
+        })
+    return assets_list
+
+
+# ── API Endpoints ─────────────────────────────────────────────────────────────
+
+@app.get("/api/config-status")
+async def get_config_status():
+    api_key_set = bool(os.environ.get("GEMINI_API_KEY"))
+    return {"api_key_set": api_key_set}
+
+@app.post("/api/login")
+async def mock_login(payload: LoginRequest):
+    if payload.email and len(payload.password) >= 6:
+        log_audit("USER_LOGIN", f"Email logged in: {payload.email}")
+        return {
+            "token": f"mock-jwt-token-{uuid.uuid4().hex[:8]}",
+            "user": {"email": payload.email, "role": "auditor", "id": "usr-928"}
+        }
+    raise HTTPException(status_code=400, detail="Invalid email or password (min 6 characters).")
+
+@app.get("/api/dashboard/stats")
+async def get_dashboard_stats():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM assets")
+    total_assets = cursor.fetchone()[0]
+    cursor.execute("SELECT COUNT(*) FROM assets WHERE status = 'Approved'")
+    approved = cursor.fetchone()[0]
+    cursor.execute("SELECT COUNT(*) FROM assets WHERE status = 'Pending'")
+    pending = cursor.fetchone()[0]
+    cursor.execute("SELECT COUNT(*) FROM assets WHERE status = 'Missing Fields'")
+    missing_fields_cnt = cursor.fetchone()[0]
+    cursor.execute("SELECT COUNT(*) FROM sessions")
+    total_sessions = cursor.fetchone()[0]
+    conn.close()
+    return {
+        "totalAssets": total_assets,
+        "approvedAssets": approved,
+        "pendingAssets": pending,
+        "missingFieldsAssets": missing_fields_cnt,
+        "totalSessions": total_sessions,
+        "timeSavedMinutes": total_assets * 10,
+        "avgProcessingTime": "38s"
+    }
+
+@app.get("/api/sessions")
+async def get_sessions():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM sessions ORDER BY created_at DESC")
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.post("/api/sessions")
+async def create_session(name: str = Form(...), video_source: str = Form(...)):
+    session_id = f"ses-{uuid.uuid4().hex[:6]}"
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO sessions (id, name, video_source, status) VALUES (?, ?, ?, ?)",
+        (session_id, name, video_source, "Processing")
+    )
+    conn.commit()
+    conn.close()
+    log_audit("CREATE_SESSION", f"Created session {session_id} - {name}")
+    return {"id": session_id, "name": name, "video_source": video_source, "status": "Processing"}
+
+@app.get("/api/sessions/{session_id}/assets")
+async def get_session_assets(session_id: str):
+    return db_get_session_assets(session_id)
+
+
+@app.post("/api/live-asset")
+async def save_live_asset(
+    session_id: str = Form(...),
+    asset_json: str = Form(...),
+    frame_image: Optional[UploadFile] = File(None)
+):
+    """
+    Save a single completed asset from live recording immediately.
+    Optionally accepts a frame image captured from the webcam.
+    Returns the saved asset with its database ID.
+    """
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # Ensure the session exists
+    cursor.execute("SELECT id FROM sessions WHERE id = ?", (session_id,))
+    if not cursor.fetchone():
+        cursor.execute(
+            "INSERT INTO sessions (id, name, video_source, status) VALUES (?, ?, ?, ?)",
+            (session_id, f"Live Session {session_id}", "live", "Recording")
+        )
+        conn.commit()
+
+    asset_data = json.loads(asset_json)
+    asset_id = f"ast-{uuid.uuid4().hex[:6]}"
+
+    # Save webcam frame if provided
+    best_frame = asset_data.get("best_frame", "")
+    crop_frame = asset_data.get("crop_frame")
+
+    if frame_image and frame_image.filename:
+        frame_ext = os.path.splitext(frame_image.filename)[1] or ".jpg"
+        frame_name = f"live_{session_id}_{asset_id}{frame_ext}"
+        frame_path = os.path.join(FRAMES_DIR, frame_name)
+
+        with open(frame_path, "wb") as f:
+            shutil.copyfileobj(frame_image.file, f)
+
+        # Create a center crop for the asset image
+        crop_name = f"live_{session_id}_{asset_id}_crop.jpg"
+        crop_path = os.path.join(CROPS_DIR, crop_name)
+        if center_crop_frame(frame_path, crop_path):
+            crop_frame = crop_name
+
+        best_frame = frame_name
+
+    # Validate and compute missing fields
+    mfields = asset_data.get("missing_fields", [])
+    if isinstance(mfields, str):
+        mfields = [f for f in mfields.split(",") if f]
+
+    status = asset_data.get("status", "Pending")
+    if mfields:
+        status = "Missing Fields"
+
+    mfields_str = ",".join(mfields)
+    cfields_str = json.dumps(asset_data.get("custom_fields", []))
+
+    cursor.execute("""
+    INSERT INTO assets (
+        id, session_id, name, category, quantity, rental_price, purity, weight,
+        condition, description, color, material, sku, best_frame, crop_frame,
+        bounding_box, speech_timestamp, transcript_context, confidence,
+        status, missing_fields, custom_fields
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        asset_id, session_id, asset_data.get("name", "Unknown Asset"),
+        asset_data.get("category"), asset_data.get("quantity", 1),
+        asset_data.get("rental_price", 0.0), asset_data.get("purity"),
+        asset_data.get("weight"), asset_data.get("condition", "Good"),
+        asset_data.get("description"), asset_data.get("color"), asset_data.get("material"),
+        asset_data.get("sku", f"SKU-{uuid.uuid4().hex[:6].upper()}"),
+        best_frame, crop_frame, asset_data.get("bounding_box"),
+        asset_data.get("speech_timestamp", 0.0),
+        asset_data.get("transcript_context", "Live capture"),
+        asset_data.get("confidence", 90.0),
+        status, mfields_str, cfields_str
+    ))
+
+    # Update session stats
+    cursor.execute(
+        "UPDATE sessions SET total_assets = total_assets + 1, status = 'Recording' WHERE id = ?",
+        (session_id,)
+    )
+
+    conn.commit()
+    conn.close()
+
+    log_audit("LIVE_ASSET_SAVED", f"Saved live asset {asset_id} '{asset_data.get('name')}' to session {session_id}")
+
+    # Return the full saved asset
+    saved = db_get_session_assets(session_id)
+    for a in saved:
+        if a["id"] == asset_id:
+            return a
+    return {"status": "saved", "asset_id": asset_id}
+
+
+@app.post("/api/upload-video")
+async def upload_video(
+    file: UploadFile = File(...),
+    session_id: Optional[str] = Form(None),
+    x_gemini_api_key: Optional[str] = Header(None)
+):
+    conn = get_db()
+    cursor = conn.cursor()
+
+    if not session_id:
+        session_id = f"ses-{uuid.uuid4().hex[:6]}"
+        cursor.execute(
+            "INSERT INTO sessions (id, name, video_source, status) VALUES (?, ?, ?, ?)",
+            (session_id, f"Import Session {session_id.split('-')[1]}", "upload", "Processing")
+        )
+        conn.commit()
+
+    video_id = session_id.split("-")[-1]
+    file_ext = os.path.splitext(file.filename)[1] or ".mp4"
+    video_path = os.path.join(UPLOAD_DIR, f"{video_id}{file_ext}")
+
+    with open(video_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    # ── 1. Extract Frames ───────────────────────────────────────────────────
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise HTTPException(status_code=400, detail="Could not open video file.")
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    total_frames_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    total_duration = total_frames_count / fps if fps > 0 else 60.0
+
+    # Extract ~7 fps worth of key frames (1 frame per 0.5s interval minimum)
+    target_fps = 7.0
+    frame_interval = max(1, int(fps / target_fps))
+    extracted_frames = []
+    frame_count = 0
+
+    while cap.isOpened():
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        if frame_count % frame_interval == 0:
+            timestamp = frame_count / fps
+
+            # Sharpness check via Laplacian variance
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            var = cv2.Laplacian(gray, cv2.CV_64F).var()
+
+            best_frame = frame
+            best_var = var
+            best_fc = frame_count
+
+            # If blurry, scan next 10 frames for sharper alternative
+            if var < 90.0:
+                saved_pos = cap.get(cv2.CAP_PROP_POS_FRAMES)
+                for offset in range(1, 11):
+                    ret2, f2 = cap.read()
+                    if not ret2:
+                        break
+                    g2 = cv2.cvtColor(f2, cv2.COLOR_BGR2GRAY)
+                    v2 = cv2.Laplacian(g2, cv2.CV_64F).var()
+                    if v2 > best_var:
+                        best_var = v2
+                        best_frame = f2
+                        best_fc = frame_count + offset
+                cap.set(cv2.CAP_PROP_POS_FRAMES, saved_pos)
+
+            frame_name = f"frame_{video_id}_{best_fc:06d}.jpg"
+            frame_path = os.path.join(FRAMES_DIR, frame_name)
+
+            # Resize to max 1280px wide
+            h, w = best_frame.shape[:2]
+            if w > 1280:
+                scale = 1280 / w
+                best_frame = cv2.resize(best_frame, (1280, int(h * scale)))
+
+            cv2.imwrite(frame_path, best_frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
+
+            extracted_frames.append({
+                "filename": frame_name,
+                "path": frame_path,
+                "timestamp": round(best_fc / fps, 3),
+                "url": f"/static/frames/{frame_name}",
+                "sharpness": round(best_var, 2),
+                "is_blurry": best_var < 75.0,
+            })
+
+        frame_count += 1
+    cap.release()
+
+    if not extracted_frames:
+        raise HTTPException(status_code=400, detail="No frames could be extracted from video.")
+
+    print(f"[upload-video] Extracted {len(extracted_frames)} frames from {video_path}")
+
+    # ── 2. Extract Audio ────────────────────────────────────────────────────
+    audio_path = os.path.join(UPLOAD_DIR, f"{video_id}_audio.mp3")
+    ffmpeg_success = False
+    try:
+        cmd = ["ffmpeg", "-y", "-i", video_path, "-vn", "-acodec", "libmp3lame", "-q:a", "2", audio_path]
+        subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        ffmpeg_success = os.path.exists(audio_path) and os.path.getsize(audio_path) > 0
+    except Exception as e:
+        print(f"[upload-video] FFmpeg audio extraction failed: {e}")
+
+    # ── 3. Process with Gemini 2.5 Multimodal ──────────────────────────────
+    api_key = x_gemini_api_key or os.environ.get("GEMINI_API_KEY")
+    detected_assets = []
+    is_mock = True
+
+    if api_key:
+        try:
+            from google import genai
+            from google.genai import types
+            import PIL.Image
+
+            client = genai.Client(api_key=api_key)
+            parts = []
+
+            prompt = f"""You are an expert asset auditor AI for a rental management system called RentAsst.
+You are analyzing an asset inspection video. The video has {total_duration:.1f} seconds total duration.
+
+You will receive:
+1. An audio track (the inspector's spoken description)
+2. Keyframe images extracted from the video, each labeled with its timestamp in seconds
+
+YOUR TASK:
+For each rental asset that is shown or described:
+1. Identify the asset from both visual frames AND spoken description
+2. Extract all structured fields (name, category, quantity, rental_price, purity, weight, condition, color, material, sku)
+3. Determine the EXACT best_frame filename (e.g. "frame_{video_id}_000120.jpg") — choose the frame where the asset is MOST CLEARLY VISIBLE and closest to when it is verbally described
+4. Provide a bounding_box as [x_pct, y_pct, width_pct, height_pct] — percentages (0.0 to 1.0) of the frame dimensions showing where the asset is located. Be as tight and accurate as possible.
+5. Provide speech_timestamp — the second in the audio where this asset is first mentioned
+6. List any missing_fields that could not be determined
+7. Provide confidence score 0-100
+
+CRITICAL RULES:
+- best_frame MUST be one of these exact filenames: {[f["filename"] for f in extracted_frames[:20]]}
+- bounding_box MUST be [x, y, w, h] as decimal percentages, e.g. [0.15, 0.20, 0.65, 0.55]
+- Never invent data — only extract what is clearly spoken or visually confirmed
+- If multiple assets appear, create separate entries for each
+
+Return a JSON array of asset objects."""
+
+            parts.append(prompt)
+
+            if ffmpeg_success and os.path.exists(audio_path):
+                try:
+                    audio_file = client.files.upload(file=audio_path)
+                    parts.append(audio_file)
+                except Exception as e:
+                    print(f"[upload-video] Gemini audio upload failed: {e}")
+
+            # Send up to 20 frames to Gemini
+            for frame_info in extracted_frames[:20]:
+                try:
+                    img = PIL.Image.open(frame_info["path"])
+                    parts.append(img)
+                    parts.append(f"Frame: {frame_info['filename']} | Timestamp: {frame_info['timestamp']}s")
+                except Exception as e:
+                    print(f"[upload-video] Could not load frame {frame_info['filename']}: {e}")
+
+            response = client.models.generate_content(
+                model='gemini-2.5-flash',
+                contents=parts,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=AssetList,
+                ),
+            )
+
+            result_list = AssetList.model_validate_json(response.text)
+            valid_filenames = {f["filename"] for f in extracted_frames}
+            first_frame = extracted_frames[0]["filename"] if extracted_frames else ""
+            frame_by_name = {f["filename"]: f for f in extracted_frames}
+
+            for asset in result_list.assets:
+                asset_dict = asset.model_dump()
+
+                # Validate best_frame is a real extracted frame
+                if asset_dict.get("best_frame") not in valid_filenames:
+                    # Try partial match
+                    found = False
+                    for fname in valid_filenames:
+                        if asset_dict.get("best_frame") and (
+                            asset_dict["best_frame"] in fname or fname in asset_dict["best_frame"]
+                        ):
+                            asset_dict["best_frame"] = fname
+                            found = True
+                            break
+                    if not found:
+                        # Match by speech_timestamp
+                        ts = asset_dict.get("speech_timestamp", 0.0) or 0.0
+                        best_info = match_frame_by_timestamp(extracted_frames, ts)
+                        asset_dict["best_frame"] = best_info.get("filename", first_frame)
+
+                # ── Crop the detected object region ───────────────────────
+                crop_frame = None
+                best_frame_info = frame_by_name.get(asset_dict["best_frame"], {})
+                frame_path = best_frame_info.get("path", os.path.join(FRAMES_DIR, asset_dict["best_frame"]))
+                bbox = asset_dict.get("bounding_box")
+
+                if bbox and isinstance(bbox, str):
+                    try:
+                        bbox = json.loads(bbox)
+                    except Exception:
+                        bbox = None
+
+                crop_name = asset_dict["best_frame"].replace(".jpg", f"_crop_{uuid.uuid4().hex[:4]}.jpg")
+                crop_path = os.path.join(CROPS_DIR, crop_name)
+
+                if bbox and isinstance(bbox, list) and len(bbox) == 4:
+                    if crop_image_bbox(frame_path, bbox, crop_path):
+                        crop_frame = crop_name
+                        asset_dict["bounding_box"] = json.dumps(bbox)
+                    else:
+                        # Fallback to center crop
+                        if center_crop_frame(frame_path, crop_path):
+                            crop_frame = crop_name
+                else:
+                    if center_crop_frame(frame_path, crop_path):
+                        crop_frame = crop_name
+
+                asset_dict["crop_frame"] = crop_frame
+
+                # Status
+                mf = asset_dict.get("missing_fields") or []
+                if mf:
+                    asset_dict["status"] = "Missing Fields"
+                else:
+                    asset_dict["status"] = "Pending"
+
+                detected_assets.append(asset_dict)
+
+            is_mock = False
+            print(f"[upload-video] Gemini returned {len(detected_assets)} assets")
+
+        except Exception as e:
+            print(f"[upload-video] Gemini API failed: {e}")
+            if x_gemini_api_key:
+                raise HTTPException(status_code=400, detail=f"Gemini API Error: {str(e)}")
+            api_key = None
+
+    # ── 4. Local NLP Fallback (no API key) ─────────────────────────────────
+    if not api_key:
+        transcript = ""
+
+        if ffmpeg_success and os.path.exists(audio_path):
+            try:
+                wav_path = os.path.join(UPLOAD_DIR, f"{video_id}_temp.wav")
+                subprocess.run(
+                    ["ffmpeg", "-y", "-i", audio_path, "-ac", "1", "-ar", "16000", wav_path],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True
+                )
+                if os.path.exists(wav_path) and os.path.getsize(wav_path) > 0:
+                    import speech_recognition as sr
+                    r = sr.Recognizer()
+                    with sr.AudioFile(wav_path) as source:
+                        audio_data = r.record(source)
+                    transcript = r.recognize_google(audio_data)
+                    print(f"[upload-video] Local transcript: {transcript}")
+                try:
+                    os.remove(wav_path)
+                except Exception:
+                    pass
+            except Exception as ex:
+                print(f"[upload-video] Local speech recognition failed: {ex}")
+
+        if transcript:
+            detected_assets = parse_transcript_to_assets(transcript, extracted_frames, total_duration)
+        else:
+            # Hard fallback demo assets using actual extracted frames
+            f0 = extracted_frames[0]["filename"] if len(extracted_frames) > 0 else "frame_demo_1.jpg"
+            f1 = extracted_frames[min(1, len(extracted_frames)-1)]["filename"] if len(extracted_frames) > 1 else "frame_demo_2.jpg"
+
+            def make_crop(frame_name):
+                fp = os.path.join(FRAMES_DIR, frame_name)
+                cname = frame_name.replace(".jpg", "_crop.jpg")
+                cpath = os.path.join(CROPS_DIR, cname)
+                if os.path.exists(fp) and center_crop_frame(fp, cpath):
+                    return cname
+                return None
+
+            detected_assets = [
+                {
+                    "name": "Gold Bridal Necklace", "category": "Jewelry", "quantity": 25,
+                    "rental_price": 1000.0, "purity": "22 Karat", "weight": "48 grams",
+                    "condition": "Good", "description": "Traditional gold bridal necklace.",
+                    "color": "Gold", "material": "Gold", "sku": "GLD-NCL-091",
+                    "best_frame": f0, "crop_frame": make_crop(f0), "bounding_box": None,
+                    "speech_timestamp": 0.0,
+                    "transcript_context": "This is a gold bridal necklace. Quantity twenty five.",
+                    "confidence": 90.0, "status": "Pending", "missing_fields": [],
+                    "custom_fields": [{"key": "Occasion", "value": "Wedding"}]
+                },
+                {
+                    "name": "Silver Bangles Box", "category": "Jewelry", "quantity": 100,
+                    "rental_price": 150.0, "purity": "92.5%", "weight": "2.4 kg",
+                    "condition": "Fair", "description": "Oxidized silver bangle sets.",
+                    "color": "Silver", "material": "Silver", "sku": "SLV-BGL-55",
+                    "best_frame": f1, "crop_frame": make_crop(f1), "bounding_box": None,
+                    "speech_timestamp": 15.0,
+                    "transcript_context": "Here are silver bangles, quantity one hundred.",
+                    "confidence": 72.0, "status": "Missing Fields", "missing_fields": ["Weight"],
+                    "custom_fields": []
+                }
+            ]
+
+    # ── 5. Save All Assets to DB ────────────────────────────────────────────
+    frame_blur_lookup = {f["filename"]: f.get("is_blurry", False) for f in extracted_frames}
+
+    for asset in detected_assets:
+        best_fname = asset.get("best_frame", "")
+        is_blurry = frame_blur_lookup.get(best_fname, False)
+
+        mf = asset.get("missing_fields") or []
+        if isinstance(mf, str):
+            mf = [x for x in mf.split(",") if x]
+
+        if is_blurry and "Image Blurry" not in mf:
+            mf.append("Image Blurry")
+
+        asset["missing_fields"] = mf
+        if mf:
+            asset["status"] = "Missing Fields"
+        elif asset.get("status") != "Approved":
+            asset["status"] = "Pending"
+
+        asset_id = f"ast-{uuid.uuid4().hex[:6]}"
+        mfields_str = ",".join(mf)
+        cfields_str = json.dumps(asset.get("custom_fields", []))
+        bbox_str = asset.get("bounding_box")
+        if isinstance(bbox_str, list):
+            bbox_str = json.dumps(bbox_str)
+
+        cursor.execute("""
+        INSERT INTO assets (
+            id, session_id, name, category, quantity, rental_price, purity, weight,
+            condition, description, color, material, sku, best_frame, crop_frame,
+            bounding_box, speech_timestamp, transcript_context, confidence,
+            status, missing_fields, custom_fields
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            asset_id, session_id, asset["name"], asset.get("category"),
+            asset.get("quantity", 1), asset.get("rental_price", 0.0),
+            asset.get("purity"), asset.get("weight"),
+            asset.get("condition", "Good"), asset.get("description"),
+            asset.get("color"), asset.get("material"), asset.get("sku"),
+            asset["best_frame"], asset.get("crop_frame"),
+            bbox_str, asset.get("speech_timestamp", 0.0),
+            asset.get("transcript_context"), asset.get("confidence", 90.0),
+            asset["status"], mfields_str, cfields_str
+        ))
+
+    cursor.execute(
+        "UPDATE sessions SET status = 'Completed', total_assets = total_assets + ?, processing_time_sec = ? WHERE id = ?",
+        (len(detected_assets), int(total_duration), session_id)
+    )
+    conn.commit()
+    conn.close()
+
+    # Cleanup
+    try:
+        os.remove(video_path)
+        if os.path.exists(audio_path):
+            os.remove(audio_path)
+    except Exception:
+        pass
+
+    log_audit("UPLOAD_VIDEO", f"Processed session {session_id}: {len(detected_assets)} assets from {file.filename}")
+    return db_get_session_assets(session_id)
+
+
+@app.post("/api/assets/add")
+async def add_asset(session_id: str = Form(...), asset_json: str = Form(...)):
+    conn = get_db()
+    cursor = conn.cursor()
+    asset_data = json.loads(asset_json)
+    asset_id = f"ast-{uuid.uuid4().hex[:6]}"
+    mfields_str = ",".join(asset_data.get("missing_fields", []))
+    cfields_str = json.dumps(asset_data.get("custom_fields", []))
+    bbox_str = asset_data.get("bounding_box")
+    if isinstance(bbox_str, list):
+        bbox_str = json.dumps(bbox_str)
+
+    cursor.execute("""
+    INSERT INTO assets (
+        id, session_id, name, category, quantity, rental_price, purity, weight,
+        condition, description, color, material, sku, best_frame, crop_frame,
+        bounding_box, speech_timestamp, transcript_context, confidence,
+        status, missing_fields, custom_fields
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        asset_id, session_id, asset_data["name"], asset_data.get("category"),
+        asset_data.get("quantity", 1), asset_data.get("rental_price", 0.0),
+        asset_data.get("purity"), asset_data.get("weight"),
+        asset_data.get("condition", "Good"), asset_data.get("description"),
+        asset_data.get("color"), asset_data.get("material"),
+        asset_data.get("sku", f"SKU-{uuid.uuid4().hex[:6].upper()}"),
+        asset_data.get("best_frame", ""), asset_data.get("crop_frame"),
+        bbox_str, asset_data.get("speech_timestamp", 0.0),
+        asset_data.get("transcript_context", "Manually Added"),
+        asset_data.get("confidence", 100.0),
+        asset_data.get("status", "Pending"), mfields_str, cfields_str
+    ))
+    cursor.execute("UPDATE sessions SET total_assets = total_assets + 1 WHERE id = ?", (session_id,))
+    conn.commit()
+    conn.close()
+    log_audit("ADD_ASSET", f"Added manual asset {asset_id} to session {session_id}")
+    return {"status": "success", "asset_id": asset_id}
+
+
+@app.post("/api/assets/update")
+async def update_asset_endpoint(asset_json: str = Form(...)):
+    conn = get_db()
+    cursor = conn.cursor()
+    asset_data = json.loads(asset_json)
+    asset_id = asset_data["id"]
+    mfields_str = ",".join(asset_data.get("missing_fields", []))
+    cfields_str = json.dumps(asset_data.get("custom_fields", []))
+    bbox_str = asset_data.get("bounding_box")
+    if isinstance(bbox_str, list):
+        bbox_str = json.dumps(bbox_str)
+
+    cursor.execute("""
+    UPDATE assets SET
+        name=?, category=?, quantity=?, rental_price=?, purity=?, weight=?,
+        condition=?, description=?, color=?, material=?, sku=?,
+        best_frame=?, crop_frame=?, bounding_box=?,
+        confidence=?, status=?, missing_fields=?, custom_fields=?
+    WHERE id=?
+    """, (
+        asset_data["name"], asset_data.get("category"), asset_data.get("quantity", 1),
+        asset_data.get("rental_price", 0.0), asset_data.get("purity"), asset_data.get("weight"),
+        asset_data.get("condition", "Good"), asset_data.get("description"),
+        asset_data.get("color"), asset_data.get("material"), asset_data.get("sku"),
+        asset_data.get("best_frame", ""), asset_data.get("crop_frame"),
+        bbox_str, asset_data.get("confidence", 100.0),
+        asset_data.get("status", "Pending"), mfields_str, cfields_str, asset_id
+    ))
+    conn.commit()
+    conn.close()
+    log_audit("UPDATE_ASSET", f"Updated asset details for {asset_id}")
+    return {"status": "success"}
+
+
+@app.post("/api/assets/bulk-approve")
+async def bulk_approve(payload: BulkActionRequest):
+    conn = get_db()
+    cursor = conn.cursor()
+    for aid in payload.ids:
+        cursor.execute("UPDATE assets SET status = 'Approved', missing_fields = '' WHERE id = ?", (aid,))
+    conn.commit()
+    conn.close()
+    log_audit("BULK_APPROVE", f"Approved {len(payload.ids)} assets")
+    return {"status": "success"}
+
+
+@app.post("/api/assets/bulk-delete")
+async def bulk_delete(payload: BulkActionRequest):
+    conn = get_db()
+    cursor = conn.cursor()
+    for aid in payload.ids:
+        cursor.execute("SELECT session_id FROM assets WHERE id = ?", (aid,))
+        row = cursor.fetchone()
+        if row:
+            cursor.execute(
+                "UPDATE sessions SET total_assets = MAX(0, total_assets - 1) WHERE id = ?",
+                (row["session_id"],)
+            )
+        cursor.execute("DELETE FROM assets WHERE id = ?", (aid,))
+    conn.commit()
+    conn.close()
+    log_audit("BULK_DELETE", f"Deleted {len(payload.ids)} assets")
+    return {"status": "success"}
+
+
+@app.post("/api/export-excel")
+async def export_excel(payload: ExportRequest):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "RentAsst Import Template"
+
+    headers = [
+        "Asset Name", "Category", "Quantity", "Rental Price", "Purity", "Weight",
+        "Condition", "Material", "Color", "SKU", "Description", "Confidence %",
+        "Status", "Frame Image", "Crop Image", "Speech Timestamp (s)", "Custom Attributes"
+    ]
+    ws.append(headers)
+
+    header_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+    header_fill = PatternFill(start_color="7C277D", end_color="7C277D", fill_type="solid")
+    align_center = Alignment(horizontal="center", vertical="center")
+    align_left   = Alignment(horizontal="left",   vertical="center")
+    thin_border  = Border(
+        left=Side(style='thin', color='E0E0E0'), right=Side(style='thin', color='E0E0E0'),
+        top=Side(style='thin', color='E0E0E0'),  bottom=Side(style='thin', color='E0E0E0')
+    )
+
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = align_center
+        cell.border = thin_border
+
+    data_font = Font(name="Segoe UI", size=10)
+    for row_idx, asset in enumerate(payload.assets, start=2):
+        cfields_str = " | ".join(f"{cf.key}:{cf.value}" for cf in asset.custom_fields)
+        row_data = [
+            asset.name, asset.category or "", asset.quantity, asset.rental_price,
+            asset.purity or "", asset.weight or "", asset.condition,
+            asset.material or "", asset.color or "", asset.sku or "",
+            asset.description or "", f"{asset.confidence}%", asset.status,
+            asset.best_frame, asset.crop_frame or "", asset.speech_timestamp or 0.0,
+            cfields_str
+        ]
+        ws.append(row_data)
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=row_idx, column=col_idx)
+            cell.font = data_font
+            cell.border = thin_border
+            cell.alignment = align_center if col_idx in [3, 4, 5, 6, 7, 12, 13] else align_left
+
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or '')) for cell in col)
+        ws.column_dimensions[col[0].column_letter].width = max(max_len + 3, 14)
+    ws.row_dimensions[1].height = 28
+
+    export_path = os.path.join(UPLOAD_DIR, f"rentasst_import_{uuid.uuid4().hex[:6]}.xlsx")
+    wb.save(export_path)
+    log_audit("EXPORT_EXCEL", f"Exported {len(payload.assets)} assets.")
+    return FileResponse(
+        export_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename="RentAsst_Asset_Import.xlsx"
+    )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

@@ -1,0 +1,30 @@
+name: rentasst_asset_capture
+description: RentAsst AI Smart Asset Capture Mobile Application.
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.5
+  camera: ^0.10.5+5          # For Live Camera Preview
+  path_provider: ^2.1.1       # File management for local videos/audio
+  http: ^1.1.0                # Upload assets to RentAsst API
+  hive: ^2.2.3                # Fast offline NoSQL database for drafts
+  hive_flutter: ^1.1.0        # Hive storage helper for Flutter UI
+  permission_handler: ^11.0.1 # Dynamic camera/microphone permissions
+  file_picker: ^6.1.1         # Browse local files for offline selection
+  flutter_spinkit: ^5.2.0     # UI loading/recording animations
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^2.0.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/

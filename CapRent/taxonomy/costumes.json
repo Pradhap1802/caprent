@@ -1,0 +1,126 @@
+{
+  "industry": "Costumes",
+  "label": "Costumes",
+  "emoji": "👗",
+  "tagline": "Bridal wear, traditional & theme costumes",
+  "categories": [
+    "Bridal Wear",
+    "Groom Wear",
+    "Traditional Wear",
+    "Kids Wear",
+    "Theme Costumes",
+    "Accessories"
+  ],
+  "assets": [
+    {
+      "name": "Bridal Lehenga",
+      "category": "Bridal Wear",
+      "subCategory": "Lehengas",
+      "brand": "Couture",
+      "material": "Silk",
+      "color": "Red",
+      "skuPrefix": "CST-LHG",
+      "synonyms": ["lehenga", "bridal lehenga", "lehnga", "bridal dress", "bridal wear"]
+    },
+    {
+      "name": "Bridal Saree",
+      "category": "Bridal Wear",
+      "subCategory": "Sarees",
+      "brand": "Banarasi Silk",
+      "material": "Silk",
+      "color": "Red",
+      "skuPrefix": "CST-SAR",
+      "synonyms": ["saree", "sari", "bridal saree", "silk saree", "banarasi"]
+    },
+    {
+      "name": "Anarkali Suit",
+      "category": "Bridal Wear",
+      "subCategory": "Suits",
+      "brand": "Ethnic Fashion",
+      "material": "Silk",
+      "color": "Pink",
+      "skuPrefix": "CST-ANK",
+      "synonyms": ["anarkali", "anarkali suit", "frock suit"]
+    },
+    {
+      "name": "Salwar Kameez",
+      "category": "Traditional Wear",
+      "subCategory": "Suits",
+      "brand": "Everyday Ethnic",
+      "material": "Cotton",
+      "color": "Mixed",
+      "skuPrefix": "CST-SAL",
+      "synonyms": ["salwar", "salwar kameez", "salwar suit", "churidar"]
+    },
+    {
+      "name": "Groom Sherwani",
+      "category": "Groom Wear",
+      "subCategory": "Sherwanis",
+      "brand": "Royal Groom",
+      "material": "Silk",
+      "color": "Ivory",
+      "skuPrefix": "CST-SHW",
+      "synonyms": ["sherwani", "groom sherwani", "achkan", "bandhgala"]
+    },
+    {
+      "name": "Groom Bandgala",
+      "category": "Groom Wear",
+      "subCategory": "Jackets",
+      "brand": "Modern Gentlemen",
+      "material": "Wool",
+      "color": "Navy",
+      "skuPrefix": "CST-BDG",
+      "synonyms": ["bandgala", "band gala", "nehru jacket", "jodhpuri"]
+    },
+    {
+      "name": "Kids Lehenga",
+      "category": "Kids Wear",
+      "subCategory": "Kids Ethnic",
+      "brand": "Little Royals",
+      "material": "Silk",
+      "color": "Pink",
+      "skuPrefix": "CST-KLH",
+      "synonyms": ["kids lehenga", "girl lehenga", "children costume", "flower girl"]
+    },
+    {
+      "name": "Decorative Crown",
+      "category": "Accessories",
+      "subCategory": "Headwear",
+      "brand": "Stage Craft",
+      "material": "Metal",
+      "color": "Gold",
+      "skuPrefix": "CST-CRN",
+      "synonyms": ["crown", "decorative crown", "tiara", "royal crown"]
+    },
+    {
+      "name": "Theme Costume Set",
+      "category": "Theme Costumes",
+      "subCategory": "Costumes",
+      "brand": "Drama Studio",
+      "material": "Fabric",
+      "color": "Mixed",
+      "skuPrefix": "CST-THM",
+      "synonyms": ["costume", "fancy dress", "theme costume", "character costume"]
+    },
+    {
+      "name": "Dupatta",
+      "category": "Accessories",
+      "subCategory": "Scarves",
+      "brand": "Ethnic Craft",
+      "material": "Silk",
+      "color": "Mixed",
+      "skuPrefix": "CST-DUP",
+      "synonyms": ["dupatta", "scarf", "odhni", "chunni"]
+    },
+    {
+      "name": "Pagdi (Groom Turban)",
+      "category": "Accessories",
+      "subCategory": "Headwear",
+      "brand": "Royal Wedding",
+      "material": "Fabric",
+      "color": "Red",
+      "skuPrefix": "CST-PAG",
+      "synonyms": ["pagdi", "turban", "safa", "groom turban", "dastar"]
+    }
+  ]
+}
